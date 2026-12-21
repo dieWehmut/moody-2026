@@ -1,0 +1,8 @@
+{
+  "python": "3.12.7",
+  "sklearn": "1.9.1",
+  "n": 1080,
+  "positives": 83,
+  "selection": "equal mean inner site-held-out age-conditioned AUROC, gap=2; fixed bounded candidate list",
+  "caveat": "Previously inspected cohorts; developmental validation, not official leaderboard performance"
+}
