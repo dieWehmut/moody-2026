@@ -1,6 +1,16 @@
 # 两版完整数据的后续实验
 
-工程位于 E:\moody\2026-moody。数据根目录为 E:\moody\data。用户自行下载，保留两个原包，不移动、暂停或替换浏览器下载。不要把数据、逐人特征、日志或预测写入 Git。
+工程位于 E:\moody\2026-moody。数据根目录为 E:\moody\data。保留两个原包。不要把数据、逐人特征、日志或预测写入 Git。
+
+## 下载和断点续传
+
+Windows 上安装 requirements-events.txt 后，从工程根目录运行下列命令。只在没有同一任务运行时启动。下载和解压为两个独立步骤。
+
+~~~powershell
+.\.venv\Scripts\python.exe -u download_moody.py --root E:\moody\data --workers 10
+~~~
+
+程序依次从官方 Kaggle 数据源下载 Small、Large。每个请求校验文件版本、分段范围和长度，按顺序写入 .zip.part。网络中断会重试，进程退出后重跑同一命令可从本地连续前缀继续。只有总长度、下载内容的 MD5 和 ZIP 目录检查都通过，才会生成 .zip。不要将稀疏文件、未合并的分片或其他下载器的未知文件直接改名。进度记录在同目录的 Moody2026-*.status.json 中，重启后读取已有数据期间速度记录暂不更新。遇到数据集换版或校验错误时，保留部分文件并人工核对。
 
 ## 下载完成后
 

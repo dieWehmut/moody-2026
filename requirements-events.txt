@@ -1,2 +1,3 @@
 -r requirements.txt
 edfio==0.4.18
+requests==2.34.2
