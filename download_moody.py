@@ -6,7 +6,7 @@ Only use a trusted .zip.part prefix of the pinned official version.
 """
 import argparse
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 import hashlib
 import json
 import os
@@ -25,12 +25,14 @@ SOURCES = {
     'Small': (HOST, 129818473924, 'ab890cbdb7e77e40ac204aafb63c29b8'),
     'Large': (HOST+'largeversion', 774936324918, '65a92556667b441eae01b8fda4938239'),
 }
-BLOCK = 12*1024**2
+BLOCK = 4*1024**2
 LOCAL = threading.local()
+LOG_LOCK = threading.Lock()
 
 
 def log(*parts):
-    print(time.strftime('%Y-%m-%d %H:%M:%S'), *parts, flush=True)
+    with LOG_LOCK:
+        print(time.strftime('%Y-%m-%d %H:%M:%S'), *parts, flush=True)
 
 
 def check_range(r, start, end, total, etag):
@@ -58,25 +60,36 @@ class Source:
                     self.url = r.url
             return self.url
 
-    def block(self, start, end):
+    def block(self, start, end, superseded=None):
         if not hasattr(LOCAL,'session'):
             LOCAL.session = requests.Session()
         headers = {'Range':f'bytes={start}-{end}', 'If-Range':'"'+self.etag+'"',
                    'Accept-Encoding':'identity'}
         attempt = 0
-        while not self.stop.is_set():
+        while not self.stop.is_set() and not (superseded and superseded.is_set()):
             status = 0
             try:
                 link = self.url or self.refresh(None)
                 with LOCAL.session.get(link, stream=True, headers=headers,
-                                       timeout=(10,40), allow_redirects=False) as r:
+                                       timeout=(15,15), allow_redirects=False) as r:
                     status = r.status_code
                     if check_range(r,start,end,self.total,self.etag):
-                        data = r.content
-                        if len(data) == end-start+1:
-                            return data
+                        chunks = []
+                        started = time.monotonic()
+                        for buf in r.iter_content(256*1024):
+                            if superseded and superseded.is_set():
+                                raise InterruptedError
+                            chunks.append(buf)
+                            if time.monotonic()-started > min(20+attempt*15,120):
+                                break
+                        else:
+                            data = b''.join(chunks)
+                            if len(data) == end-start+1:
+                                return data
                 if status in (401,403,404,410):
                     self.refresh(link)
+            except InterruptedError:
+                raise
             except (requests.RequestException, ValueError, OSError):
                 pass  # Never log signed URLs or authorization details.
             attempt += 1
@@ -86,19 +99,33 @@ class Source:
         raise InterruptedError
 
 
-def ordered(source, start, workers):
-    with ThreadPoolExecutor(workers) as pool:
+def ordered(source, start, workers, rescue=0):
+    # Let a spare connection retry the oldest unfinished block while subsequent
+    # requests keep running. Only the main iterator can commit a winning buffer.
+    with ThreadPoolExecutor(workers) as pool, ThreadPoolExecutor(max(1,rescue)) as spare:
         pending = deque()
         try:
             while start < source.total or pending:
-                while start < source.total and len(pending) < workers*2:
+                while start < source.total and len(pending) < workers*6:
                     end = min(source.total,start+BLOCK)-1
-                    pending.append(pool.submit(source.block,start,end))
+                    done = threading.Event()
+                    first = pool.submit(source.block,start,end,done) if rescue else pool.submit(source.block,start,end)
+                    pending.append((first,start,end,done))
                     start = end+1
-                yield pending.popleft().result()
+                first,a,b,done = pending.popleft()
+                if rescue and not first.done() and not wait([first],timeout=2).done:
+                    retry = spare.submit(source.block,a,b,done)
+                    winner = next(iter(wait([first,retry],return_when=FIRST_COMPLETED).done))
+                    done.set()
+                    retry.cancel()
+                    first.cancel()
+                else:
+                    winner = first
+                yield winner.result()
         finally:
             source.stop.set()
-            for item in pending:
+            for item,_,_,event in pending:
+                event.set()
                 item.cancel()
 
 
@@ -115,7 +142,22 @@ def save(path, **state):
             time.sleep(.25)
 
 
-def transfer(root, release, workers):
+def catch_up(path, digest, start, limit, cancel, delay):
+    """Hash a frozen, already flushed prefix while the writer appends past it."""
+    if cancel.wait(delay):
+        return start
+    with path.open('rb') as inp:
+        inp.seek(start)
+        while start < limit and not cancel.is_set():
+            data = inp.read(min(8<<20, limit-start))
+            if not data:
+                raise OSError('Short read in local prefix')
+            digest.update(data)
+            start += len(data)
+    return start
+
+
+def transfer(root, release, workers, hash_delay=0, rescue=0):
     src = Source(release)
     final = root/f'Moody2026-{release}.zip'
     part = final.with_suffix('.zip.part')
@@ -143,34 +185,46 @@ def transfer(root, release, workers):
                 length = min(prefix-pos,65536)
                 if inp.read(length) != src.block(pos,pos+length-1):
                     raise ValueError('Local prefix is not aligned with official file')
-            inp.seek(0)
-            check = hashlib.sha256()
-            for buf in iter(lambda: inp.read(4<<20), b''):
-                digest.update(buf)
-                check.update(buf)
-            log(release,'prefix verified locally',prefix,check.hexdigest())
-    with part.open('ab') as out:
+    cancel = threading.Event()
+    with ThreadPoolExecutor(1) as hasher, part.open('ab') as out:
         if out.tell() != prefix:
             raise ValueError('Local file changed')
         t0 = last = time.monotonic()
         previous = prefix
-        for data in ordered(src,prefix,workers):
-            if out.write(data) != len(data):
-                raise OSError('Partial local write')
-            digest.update(data)
-            now = time.monotonic()
-            if now-last >= 10 or out.tell() == src.total:
-                out.flush()
-                n = out.tell()
-                speed = (n-previous)/max(.001,now-last)/1e6
-                avg = (n-prefix)/max(.001,now-t0)/1e6
-                log(release,n,f'{n/src.total:.3%}',f'{speed:.2f} MB/s',f'avg {avg:.2f} MB/s')
-                save(report, release=release, pid=os.getpid(), downloaded=n,
-                     total=src.total, mb_per_s=round(speed,2), mean_mb_per_s=round(avg,2),
-                     updated=time.time(), state='downloading')
-                previous,last = n,now
-        out.flush()
-        os.fsync(out.fileno())
+        future = hasher.submit(catch_up,part,digest,0,prefix,cancel,
+                               hash_delay if prefix < src.total else 0) if prefix else None
+        try:
+            for data in ordered(src,prefix,workers,rescue):
+                if future is not None and future.done():
+                    hashed = future.result()
+                    out.flush()
+                    if out.tell() - hashed <= BLOCK:
+                        hashed = catch_up(part,digest,hashed,out.tell(),cancel,0)
+                        future = None
+                        log(release,'local MD5 caught up at',hashed)
+                    else:
+                        future = hasher.submit(catch_up,part,digest,hashed,out.tell(),cancel,0)
+                if out.write(data) != len(data):
+                    raise OSError('Partial local write')
+                if future is None:
+                    digest.update(data)
+                now = time.monotonic()
+                if now-last >= 10 or out.tell() == src.total:
+                    out.flush()
+                    n = out.tell()
+                    speed = (n-previous)/max(.001,now-last)/1e6
+                    avg = (n-prefix)/max(.001,now-t0)/1e6
+                    log(release,n,f'{n/src.total:.3%}',f'{speed:.2f} MB/s',f'avg {avg:.2f} MB/s')
+                    save(report, release=release, pid=os.getpid(), downloaded=n,
+                         total=src.total, mb_per_s=round(speed,2), mean_mb_per_s=round(avg,2),
+                         updated=time.time(), state='checking' if n==src.total else 'downloading')
+                    previous,last = n,now
+            out.flush()
+            os.fsync(out.fileno())
+            if future is not None:
+                catch_up(part,digest,future.result(),out.tell(),cancel,0)
+        finally:
+            cancel.set()
     if part.stat().st_size != src.total or digest.hexdigest() != src.etag:
         raise ValueError('Size or MD5 mismatch; retained .part for diagnosis')
     with zipfile.ZipFile(part) as z:
@@ -187,6 +241,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', required=True, type=Path)
     parser.add_argument('--workers', type=int, default=10)
+    parser.add_argument('--rescue', type=int, choices=range(5), default=0)
+    parser.add_argument('--hash-delay', type=int, default=0,
+                        help='Defer local prefix scan by this many seconds while the disk is busy')
     parser.add_argument('--release', choices=['Small','Large','both'],default='both')
     args = parser.parse_args()
     if not 1 <= args.workers <= 24:
@@ -196,4 +253,4 @@ if __name__ == '__main__':
         lock.seek(0)
         msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
         for v in SOURCES if args.release == 'both' else [args.release]:
-            transfer(args.root,v,args.workers)
+            transfer(args.root,v,args.workers,args.hash_delay,args.rescue)

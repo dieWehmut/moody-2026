@@ -1,6 +1,7 @@
 """Offline tests for the range downloader. No study data or credentials needed."""
 import hashlib
 import io
+import threading
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +14,29 @@ import download_moody as dm
 
 
 class TransferTest(unittest.TestCase):
+    def test_hedged_head_block_commits_once(self):
+        calls = []
+        def block(a,b,event):
+            calls.append(a)
+            if a == 0 and calls.count(0) == 1:
+                event.wait(5)
+                raise InterruptedError
+            return bytes(range(a,b+1))
+        src = SimpleNamespace(total=25,block=block,stop=threading.Event())
+        with patch.object(dm,'BLOCK',4):
+            self.assertEqual(b''.join(dm.ordered(src,0,2,1)),bytes(range(25)))
+        self.assertEqual(calls.count(0),2)
+
+    def test_hash_only_flushed_prefix(self):
+        with TemporaryDirectory() as tmp:
+            p = Path(tmp)/'partial'
+            p.write_bytes(b'abcdef')
+            digest = hashlib.md5(usedforsecurity=False)
+            n = dm.catch_up(p,digest,0,3,threading.Event(),0)
+            self.assertEqual(n,3)
+            self.assertEqual(digest.digest(),hashlib.md5(b'abc',usedforsecurity=False).digest())
+            dm.catch_up(p,digest,n,6,threading.Event(),0)
+            self.assertEqual(digest.digest(),hashlib.md5(b'abcdef',usedforsecurity=False).digest())
     def test_bounds_and_version(self):
         r = SimpleNamespace(status_code=206, headers={'Content-Range': 'bytes 3-4/8', 'ETag': '"abc"'})
         self.assertTrue(dm.check_range(r, 3, 4, 8, 'abc'))
