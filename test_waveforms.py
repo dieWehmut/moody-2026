@@ -6,10 +6,42 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 from unpack_moody import unpack, inventory
-from waveforms import oxygen, spectrum
+from types import SimpleNamespace
+from waveforms import oxygen, spectrum, central_leads
+from verify_waveforms import differences
+from waveforms import METHODS
 
 
 class TestWaveforms(unittest.TestCase):
+    def test_paired_scores(self):
+        df = pd.DataFrame({k:[.8,.7,.4,.2] for k in METHODS})
+        df['target'] = [1,1,0,0]
+        df['age'] = [64,64,64,64]
+        df['F_eeg'] = .5
+        df['F_both'] = 1-df['F']
+        diff,boot = differences(df,np.random.default_rng(4),repeats=37)
+        self.assertEqual(len(boot),37)
+        for values in (diff,boot):
+            self.assertTrue((values[:,list(METHODS).index('F_eeg')]==-.5).all())
+            self.assertTrue((values[:,list(METHODS).index('F_both')]==-1).all())
+            self.assertTrue((values[:,list(METHODS).index('F')]==0).all())
+
+    def test_derived_lead(self):
+        def channel(x, unit='uV', hz=200):
+            return SimpleNamespace(data=np.array(x),physical_dimension=unit,sampling_frequency=hz)
+        labels = {'C4':channel([0.01,0.03],'mV'), 'M1':channel([3,10])}
+        x, hz, method = next(central_leads(labels))
+        np.testing.assert_allclose(x,[7,20])
+        self.assertEqual((hz, method),(200,'derived'))
+        labels['M1'] = channel([1,2],hz=100)
+        self.assertEqual(list(central_leads(labels)),[])
+        labels['M1'] = channel([1])
+        self.assertEqual(list(central_leads(labels)),[])
+        labels['M1'] = channel([1,2],unit='unknown')
+        self.assertEqual(list(central_leads(labels)),[])
+        labels['C4M1'] = channel([12,25])
+        self.assertEqual(next(central_leads(labels))[2],'recorded')
+
     def test_oxygen(self):
         self.assertEqual(oxygen(np.array([0,0,92])), {})
         self.assertEqual(oxygen(np.array([95,94,92,89,0]))['below_90'], .25)

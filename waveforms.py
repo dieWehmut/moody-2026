@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import json
+import os
 import re
 import edfio
 import numpy as np
@@ -53,8 +54,34 @@ def spectrum(signal, hz, stages):
     return dict(zip(EEG,np.median(ratios,axis=0).tolist()))
 
 
+def microvolts(s):
+    unit = s.physical_dimension.lower().replace('µ','u').replace('μ','u').strip()
+    scale = {'uv':1., 'mv':1e3, 'v':1e6}.get(unit)
+    return None if scale is None else s.data*scale
+
+
+def central_leads(labels):
+    """Prioritize a bipolar channel, or build it from compatible electrodes."""
+    for a,b in [('C4','M1'),('C4','A1'),('C3','M2'),('C3','A2')]:
+        if a+b in labels:
+            s = labels[a+b]
+            x = microvolts(s)
+            if x is not None:
+                yield x, s.sampling_frequency, 'recorded'
+        if a in labels and b in labels:
+            s, ref = labels[a],labels[b]
+            if s.sampling_frequency != ref.sampling_frequency:
+                continue
+            x, y = microvolts(s), microvolts(ref)
+            if x is not None and y is not None and len(x) == len(y):
+                yield x-y, s.sampling_frequency, 'derived'
+
+
 def describe(psg, ann):
-    edf = edfio.read_edf(psg, lazy_load_data=True)
+    # Read ordinary PSGs sequentially; random page faults on interleaved EDF
+    # records otherwise dominate on a busy mechanical drive.
+    raw = psg.read_bytes() if psg.stat().st_size < 650_000_000 else psg
+    edf = edfio.read_edf(raw, lazy_load_data=True)
     labels = {re.sub('[^A-Z0-9]','',s.label.upper().removeprefix('EEG').strip()):s
               for s in edf.signals}
     o = next((labels[k] for k in ('SPO2','SAO2','SAT','O2SAT','SPO2EG','SAO2EG') if k in labels),None)
@@ -63,18 +90,23 @@ def describe(psg, ann):
         return f
     auto = edfio.read_edf(ann)
     stages = np.rint(auto.get_signal('stage_caisr').data).astype(int)
-    for key in ('C4M1','C4A1','C3M2','C3A2'):
-        if key not in labels:
-            continue
-        s = labels[key]
-        unit = s.physical_dimension.lower().replace('µ','u').replace('μ','u').strip()
-        scale = {'uv':1., 'mv':1e3, 'v':1e6}.get(unit)
-        if scale is not None:
-            band = spectrum(s.data*scale, s.sampling_frequency, stages)
-            if band:
-                f.update(band)
-                break
+    # CAISR headers use midnight. Match by session and relative elapsed time.
+    for x, hz, origin in central_leads(labels):
+        band = spectrum(x, hz, stages)
+        if band:
+            f.update(band)
+            f['derived'] = int(origin == 'derived')
+            break
     return f
+
+
+def cache_record(psg, ann, cache):
+    if not cache.exists():
+        f = describe(psg,ann)
+        tmp = cache.with_suffix(f'.{os.getpid()}.tmp')
+        tmp.write_text(json.dumps(f,allow_nan=False))
+        tmp.replace(cache)
+    return json.loads(cache.read_text())
 
 
 def collect(folder, cached):
@@ -87,16 +119,11 @@ def collect(folder, cached):
             raise ValueError('Unexpected key')
         psg = folder/'physiological_data'/r.SiteID/(key+'.edf')
         ann = folder/'algorithmic_annotations'/r.SiteID/(key+'_caisr_annotations.edf')
-        cache = cached/(key+'.json')
-        if not cache.exists():
-            f = describe(psg,ann)
-            tmp = cache.with_suffix('.tmp')
-            tmp.write_text(json.dumps(f,allow_nan=False))
-            tmp.replace(cache)
-        rows.append(json.loads(cache.read_text()))
+        cache = cached/(r.SiteID+'_'+key+'.json')
+        rows.append(cache_record(psg,ann,cache))
         if i % 50 == 0:
             print('processed',i+1,'of',len(meta), flush=True)
-    return pd.DataFrame(rows,index=meta.BDSPPatientID).reindex(columns=OXY+EEG)
+    return pd.DataFrame(rows,index=meta.BDSPPatientID).reindex(columns=OXY+EEG+['derived'])
 
 
 def run(root, version, out):
@@ -105,7 +132,7 @@ def run(root, version, out):
     if (unpacked/'demographics.csv').read_bytes() != (data/'demographics.csv').read_bytes():
         raise ValueError('Metadata mismatch')
     base = read_cohort(data)
-    raw = collect(unpacked, data/'waveform_cache_v1')
+    raw = collect(unpacked, data/'waveform_cache_v2')
     df = base.join(raw,validate='one_to_one')
     usable = df.complete & df[OXY+EEG].notna().all(axis=1)
     subset = df[usable]
@@ -117,20 +144,32 @@ def run(root, version, out):
     rows = []
     if tests.site.nunique()!=3:
         raise ValueError('Insufficient site coverage')
+    private = []
     for site, test in tests.groupby('site'):
         train = subset[subset.site!=site]
-        assert not len(test.index.intersection(train.index))
+        if len(test.index.intersection(train.index)) or site in set(train.site):
+            raise ValueError('Test overlap')
         y, age = test.target.to_numpy(), test.age.to_numpy()
         a,b = pairs(y,age)
+        predicted = test[['site','age','target']].copy()
         for name,cols in METHODS.items():
             model = lr(.01).fit(train[cols],train.target)
             p = model.predict_proba(test[cols])[:,1]
+            if not np.isfinite(p).all():
+                raise ValueError('Invalid prediction')
+            predicted[name] = p
             rows.append(dict(site=site,model=name,train_n=len(train),test_n=len(test),
                              positives=y.sum(),pairs=len(a),age_auc=age_auc(y,p,age),
                              ap=average_precision_score(y,p),auroc=roc_auc_score(y,p)))
+        private.append(predicted)
+    held = pd.concat(private,verify_integrity=True)
+    if not held.index.sort_values().equals(tests.index.sort_values()):
+        raise ValueError('Incomplete test predictions')
+    held.to_csv(data/'waveform_predictions.csv',index=False)
     out.mkdir(exist_ok=True, parents=True)
-    df.assign(oxygen_ok=df[OXY].notna().all(axis=1),eeg_ok=df[EEG].notna().all(axis=1),
-              usable=usable).groupby('site')[['complete','oxygen_ok','eeg_ok','usable']].sum().to_csv(
+    df.assign(total=1,oxygen_ok=df[OXY].notna().all(axis=1),eeg_ok=df[EEG].notna().all(axis=1),
+              usable=usable,tested=df.index.isin(tests.index)).groupby('site')[
+              ['total','complete','oxygen_ok','eeg_ok','derived','usable','tested']].sum().to_csv(
         out/f'{version}_waveform_coverage.csv')
     scores = pd.DataFrame(rows)
     scores.to_csv(out/f'{version}_waveform_scores.csv',index=False)
