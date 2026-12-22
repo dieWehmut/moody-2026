@@ -185,8 +185,8 @@ def catch_up(path, digest, start, limit, cancel, delay):
     return start
 
 
-def transfer(root, release, workers, hash_delay=0, rescue=0, mixed=False):
-    src = Source(release, mixed)
+def transfer(root, release, workers, hash_delay=0, rescue=0, mixed=False, source=None):
+    src = source if source is not None else Source(release, mixed)
     final = root/f'Moody2026-{release}.zip'
     part = final.with_suffix('.zip.part')
     report = root/f'Moody2026-{release}.status.json'

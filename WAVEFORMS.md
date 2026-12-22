@@ -4,6 +4,8 @@
 
 ## 下载和断点续传
 
+Large 也可以用 `python fast_large.py --root E:\moody\data --workers 36` 单独续传。它只使用官方存储主机当前 DNS 返回的 IPv4 地址，保留原 HTTPS 主机名及证书校验。启动时试读并优先复用响应快的节点。分段为 1 MiB，最多四条备用连接，和常规下载器共用进度文件、写入锁和最终 MD5 检查。两种下载器任选一种，不要同时启动。
+
 Windows 上安装 requirements-events.txt 后，从工程根目录运行下列命令。只在没有同一任务运行时启动。下载和解压为两个独立步骤。
 
 ~~~powershell

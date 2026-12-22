@@ -14,6 +14,29 @@ import download_moody as dm
 
 
 class TransferTest(unittest.TestCase):
+    def test_fast_range(self):
+        from fast_large import FastSource
+        from unittest.mock import Mock
+        src = FastSource()
+        src.total, src.etag = 10, 'v'
+        url='https://storage.googleapis.com/example'
+        pool=Mock()
+        r=pool.urlopen.return_value
+        r.status=206
+        r.headers={'Content-Range':'bytes 2-5/10','ETag':'"v"'}
+        r.stream.return_value=[b'ab',b'cd']
+        self.assertEqual(src.request(pool,2,5,url,None),b'abcd')
+        self.assertEqual(pool.urlopen.call_args.kwargs['headers']['Host'],src.host)
+        self.assertEqual(pool.urlopen.call_args.kwargs['headers']['Range'],'bytes=2-5')
+        r.stream.return_value=[b'ab']
+        with self.assertRaises(ValueError):
+            src.request(pool,2,5,url,None)
+        r.headers['ETag']='changed'
+        with self.assertRaises(ValueError):
+            src.request(pool,2,5,url,None)
+        with self.assertRaises(ValueError):
+            src.request(pool,2,5,'https://example.org/example',None)
+
     def test_mixed_resume_inside_range(self):
         import requests
         def response(first, data):
