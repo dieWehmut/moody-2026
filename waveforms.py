@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import os
 import re
+import time
 import edfio
 import numpy as np
 import pandas as pd
@@ -102,7 +103,14 @@ def describe(psg, ann):
 
 def cache_record(psg, ann, cache):
     if not cache.exists():
-        f = describe(psg,ann)
+        for retry in range(6):
+            try:
+                f = describe(psg,ann)
+                break
+            except PermissionError:
+                if retry == 5:
+                    raise
+                time.sleep(2**retry)
         tmp = cache.with_suffix(f'.{os.getpid()}.tmp')
         tmp.write_text(json.dumps(f,allow_nan=False))
         tmp.replace(cache)
