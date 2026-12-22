@@ -21,6 +21,11 @@ spo2_features.csv
 *patient*.csv
 *labels*.csv
 final_model_metadata.json
+private/
+demographics.csv
+input.sha256
+*.crdownload
+*.zip
 .env
 .env.*
 .venv/
