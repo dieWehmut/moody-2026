@@ -42,8 +42,9 @@ def check_range(r, start, end, total, etag):
 
 
 class Source:
-    def __init__(self, release):
+    def __init__(self, release, mixed=False):
         self.endpoint, self.total, self.etag = SOURCES[release]
+        self.mixed = mixed
         self.lock = threading.Lock()
         self.url = None
         self.stop = threading.Event()
@@ -51,7 +52,17 @@ class Source:
     def refresh(self, previous):
         with self.lock:
             if self.url == previous:
-                with requests.get(self.endpoint, stream=True, timeout=(15,30)) as r:
+                with requests.Session() as api:
+                    # Mixed mode starts with a direct connection to the public dataset.
+                    api.trust_env = not self.mixed
+                    try:
+                        response = api.get(self.endpoint, stream=True, timeout=(10,20))
+                    except requests.RequestException:
+                        if not self.mixed:
+                            raise
+                        api.trust_env = True
+                        response = api.get(self.endpoint, stream=True, timeout=(10,20))
+                with response as r:
                     if not (r.status_code == 200 and urlsplit(r.url).scheme == 'https'
                             and urlsplit(r.url).hostname == 'storage.googleapis.com'
                             and r.headers.get('ETag','').strip('"') == self.etag
@@ -63,46 +74,63 @@ class Source:
     def block(self, start, end, superseded=None):
         if not hasattr(LOCAL,'session'):
             LOCAL.session = requests.Session()
-        headers = {'Range':f'bytes={start}-{end}', 'If-Range':'"'+self.etag+'"',
-                   'Accept-Encoding':'identity'}
+        if self.mixed and not hasattr(LOCAL,'direct'):
+            LOCAL.direct = requests.Session()
+            LOCAL.direct.trust_env = False
+        direct_first = self.mixed and (threading.current_thread().name.startswith('rescue')
+                                       or (start//BLOCK) % 3 != 0)
+        chunks = []
+        offset = start
         attempt = 0
         while not self.stop.is_set() and not (superseded and superseded.is_set()):
             status = 0
             try:
                 link = self.url or self.refresh(None)
-                with LOCAL.session.get(link, stream=True, headers=headers,
-                                       timeout=(15,15), allow_redirects=False) as r:
+                headers = {'Range':f'bytes={offset}-{end}', 'If-Range':'"'+self.etag+'"',
+                           'Accept-Encoding':'identity'}
+                direct = self.mixed and (direct_first != bool(attempt % 2))
+                session = LOCAL.direct if direct else LOCAL.session
+                with session.get(link, stream=True, headers=headers,
+                                 timeout=(10,12), allow_redirects=False) as r:
                     status = r.status_code
-                    if check_range(r,start,end,self.total,self.etag):
-                        chunks = []
+                    if check_range(r,offset,end,self.total,self.etag):
                         started = time.monotonic()
-                        for buf in r.iter_content(256*1024):
+                        for buf in r.iter_content(64*1024):
                             if superseded and superseded.is_set():
                                 raise InterruptedError
+                            if offset+len(buf) > end+1:
+                                chunks.clear()
+                                offset = start
+                                break
                             chunks.append(buf)
+                            offset += len(buf)
                             if time.monotonic()-started > min(20+attempt*15,120):
                                 break
-                        else:
-                            data = b''.join(chunks)
-                            if len(data) == end-start+1:
-                                return data
+                        if offset == end+1:
+                            return b''.join(chunks)
+                        if offset-start < 64*1024:
+                            chunks.clear()
+                            offset = start
                 if status in (401,403,404,410):
                     self.refresh(link)
             except InterruptedError:
                 raise
             except (requests.RequestException, ValueError, OSError):
                 pass  # Never log signed URLs or authorization details.
+            if offset == end+1:
+                offset = start
+                chunks.clear()
             attempt += 1
             if attempt in (1,3) or attempt % 10 == 0:
                 log('retry',start,'status',status,'attempt',attempt)
-            self.stop.wait(max(30 if status == 429 else 0, min(90, 2**min(7,attempt))))
+            self.stop.wait(max(30 if status == 429 else 0, min(30, 2**min(5,attempt-1))))
         raise InterruptedError
 
 
 def ordered(source, start, workers, rescue=0):
     # Let a spare connection retry the oldest unfinished block while subsequent
     # requests keep running. Only the main iterator can commit a winning buffer.
-    with ThreadPoolExecutor(workers) as pool, ThreadPoolExecutor(max(1,rescue)) as spare:
+    with ThreadPoolExecutor(workers) as pool, ThreadPoolExecutor(max(1,rescue),thread_name_prefix='rescue') as spare:
         pending = deque()
         try:
             while start < source.total or pending:
@@ -157,8 +185,8 @@ def catch_up(path, digest, start, limit, cancel, delay):
     return start
 
 
-def transfer(root, release, workers, hash_delay=0, rescue=0):
-    src = Source(release)
+def transfer(root, release, workers, hash_delay=0, rescue=0, mixed=False):
+    src = Source(release, mixed)
     final = root/f'Moody2026-{release}.zip'
     part = final.with_suffix('.zip.part')
     report = root/f'Moody2026-{release}.status.json'
@@ -242,6 +270,7 @@ if __name__ == '__main__':
     parser.add_argument('--root', required=True, type=Path)
     parser.add_argument('--workers', type=int, default=10)
     parser.add_argument('--rescue', type=int, choices=range(5), default=0)
+    parser.add_argument('--mixed',action='store_true',help='Use both direct and environment-configured sessions for the public archive')
     parser.add_argument('--hash-delay', type=int, default=0,
                         help='Defer local prefix scan by this many seconds while the disk is busy')
     parser.add_argument('--release', choices=['Small','Large','both'],default='both')
@@ -253,4 +282,4 @@ if __name__ == '__main__':
         lock.seek(0)
         msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
         for v in SOURCES if args.release == 'both' else [args.release]:
-            transfer(args.root,v,args.workers,args.hash_delay,args.rescue)
+            transfer(args.root,v,args.workers,args.hash_delay,args.rescue,args.mixed)

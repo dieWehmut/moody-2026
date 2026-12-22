@@ -14,6 +14,23 @@ import download_moody as dm
 
 
 class TransferTest(unittest.TestCase):
+    def test_mixed_resume_inside_range(self):
+        import requests
+        def response(first, data):
+            r = requests.Response()
+            r.status_code = 206
+            r.headers.update({'Content-Range':f'bytes {first}-65537/65538','ETag':'"v"'})
+            r._content=data
+            r._content_consumed=True
+            return r
+        src=dm.Source('Large',mixed=True)
+        src.total,src.url,src.etag=65538,'local','v'
+        with patch.object(dm,'LOCAL') as local, patch.object(src.stop,'wait'), patch.object(dm,'log'):
+            local.session.get.return_value=response(0,b'a'*65536)
+            local.direct.get.return_value=response(65536,b'xy')
+            self.assertEqual(src.block(0,65537),b'a'*65536+b'xy')
+            self.assertEqual(local.direct.get.call_args.kwargs['headers']['Range'],'bytes=65536-65537')
+
     def test_hedged_head_block_commits_once(self):
         calls = []
         def block(a,b,event):
