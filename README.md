@@ -1,5 +1,11 @@
 # Moody PhysioNet Challenge 2026 | Course reproduction
 
+## 第二部分 · 自动标注事件与训练规模
+
+见 [中文实验报告](EVENTS.md)、[训练规模对比图](events/training_scale.png) 和 [汇总结果](events/)。
+本轮独立提取 Small、Large 的自动标注，在同一批 5,401 名新增受试者上轮流留出中心。事件模型的年龄条件 AUROC 从 0.6065 提高到 0.6489。
+完整波形实验见 [后续流程](WAVEFORMS.md)。以下第一部分沿用原 1,080 人队列。
+
 Two-person medical AI course project, presentation on 2026-12-25 (10 minutes).
 This is a retrospective development experiment on the small-data cohort, **not an official Challenge submission or leaderboard result**. The official phase closed on 2026-08-24. See the [Challenge page](https://moody-challenge.physionet.org/2026/) and [official scoring code](https://github.com/physionetchallenges/python-example-2026/blob/main/evaluate_model.py).
 
