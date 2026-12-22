@@ -1,0 +1,13 @@
+site,model,pairs,matched_positives,corrected,reversed,tie_changes
+I0002,D,43,8,3,1,0
+I0002,F_oxygen,43,8,0,0,0
+I0002,F_eeg,43,8,0,1,0
+I0002,F_both,43,8,0,0,0
+I0006,D,421,20,15,41,0
+I0006,F_oxygen,421,20,6,12,0
+I0006,F_eeg,421,20,29,13,0
+I0006,F_both,421,20,29,14,0
+S0001,D,4897,55,592,343,0
+S0001,F_oxygen,4897,55,42,56,0
+S0001,F_eeg,4897,55,322,421,0
+S0001,F_both,4897,55,323,414,0
