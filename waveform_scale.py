@@ -71,7 +71,7 @@ def run(root,out):
     held = pd.read_csv(root/'caisr/large/waveform_predictions.csv',float_precision='round_trip')
     if len(held) != sum(len(test) for _,test,_ in rotations(s,l,True)):
         raise ValueError('Incomplete Large holdout')
-    rng = np.random.default_rng(SEED+31)
+    rng = np.random.default_rng(SEED)
     rows, intervals = [], []
     for cohort in ('complete','all'):
         for site,test,trains in rotations(s,l,cohort=='complete'):
@@ -94,6 +94,7 @@ def run(root,out):
                 # Independently regenerate every score in the exact order of
                 # the Large-only IDs after excluding all Small participants.
                 saved = held[held.site==site]
+                np.testing.assert_array_equal(saved.BDSPPatientID,test.index)
                 for col in ['age','target']:
                     np.testing.assert_array_equal(saved[col],test[col])
                 for name in METHODS:

@@ -1,5 +1,9 @@
 # Moody PhysioNet Challenge 2026 | Course reproduction
 
+## Large 原始波形实验
+
+[最终实验报告](LARGE_WAVEFORMS.md)汇总了同一批 5,347 名新增受试者的留一中心结果。事件模型加入脑电后，年龄条件 AUROC 从 0.6510 升至 0.6757，最大中心没有改善。
+
 ## 第二部分 · 自动标注事件与训练规模
 
 见 [中文实验报告](EVENTS.md)、[训练规模对比图](events/training_scale.png) 和 [汇总结果](events/)。

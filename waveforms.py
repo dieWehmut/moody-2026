@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import json
+import gc
 import os
 import re
 import time
@@ -79,10 +80,8 @@ def central_leads(labels):
 
 
 def describe(psg, ann):
-    # Read ordinary PSGs sequentially; random page faults on interleaved EDF
-    # records otherwise dominate on a busy mechanical drive.
-    raw = psg.read_bytes() if psg.stat().st_size < 650_000_000 else psg
-    edf = edfio.read_edf(raw, lazy_load_data=True)
+    # Map the newly extracted file instead of allocating another whole PSG.
+    edf = edfio.read_edf(psg, lazy_load_data=True)
     labels = {re.sub('[^A-Z0-9]','',s.label.upper().removeprefix('EEG').strip()):s
               for s in edf.signals}
     o = next((labels[k] for k in ('SPO2','SAO2','SAT','O2SAT','SPO2EG','SAO2EG') if k in labels),None)
@@ -103,14 +102,16 @@ def describe(psg, ann):
 
 def cache_record(psg, ann, cache):
     if not cache.exists():
-        for retry in range(6):
+        for retry in range(16):
             try:
                 f = describe(psg,ann)
                 break
-            except PermissionError:
-                if retry == 5:
+            except (PermissionError,MemoryError):
+                if retry == 15:
                     raise
-                time.sleep(2**retry)
+                gc.collect()
+                time.sleep(min(30,2**retry))
+        gc.collect()
         tmp = cache.with_suffix(f'.{os.getpid()}.tmp')
         tmp.write_text(json.dumps(f,allow_nan=False))
         tmp.replace(cache)
@@ -173,7 +174,7 @@ def run(root, version, out):
     held = pd.concat(private,verify_integrity=True)
     if not held.index.sort_values().equals(tests.index.sort_values()):
         raise ValueError('Incomplete test predictions')
-    held.to_csv(data/'waveform_predictions.csv',index=False)
+    held.to_csv(data/'waveform_predictions.csv',index=True,index_label='BDSPPatientID')
     out.mkdir(exist_ok=True, parents=True)
     df.assign(total=1,oxygen_ok=df[OXY].notna().all(axis=1),eeg_ok=df[EEG].notna().all(axis=1),
               usable=usable,tested=df.index.isin(tests.index)).groupby('site')[
