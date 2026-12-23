@@ -8,7 +8,7 @@ import shutil
 from zipfile import ZipFile, is_zipfile
 import zlib
 
-STATS = {'small': (1103,1090,1097), 'large': (6600,6530,6580)}
+STATS = {'small': (1103,1090,1097), 'large': (6600,6530,6581)}
 FOLDERS = ('physiological_data','algorithmic_annotations','human_annotations')
 # Leave room for other activity and for a pending Large download if Small finishes first.
 RESERVE = 65_000_000_000
@@ -58,7 +58,7 @@ def extract_one(z, info, target):
     temp.rename(target)
 
 
-def unpack(archive, root):
+def unpack(archive, root, on_record=None):
     if archive.suffix.lower() != '.zip' or not is_zipfile(archive):
         raise ValueError('Expected a completed ZIP')
     with ZipFile(archive) as z:
@@ -80,6 +80,8 @@ def unpack(archive, root):
         for k,info in enumerate(files,1):
             target = dest/info.filename
             if k <= start and target.is_file() and target.stat().st_size == info.file_size:
+                if on_record and info.filename.startswith('physiological_data/'):
+                    on_record(target)
                 continue
             if k % 10 == 1 or info.file_size > 5_000_000:
                 pending = 0
@@ -88,6 +90,8 @@ def unpack(archive, root):
                 if shutil.disk_usage(root).free < RESERVE + pending + info.file_size:
                     raise RuntimeError('Space reserve reached. Keep both archives and resume after allocating space.')
             extract_one(z,info,target)
+            if on_record and info.filename.startswith('physiological_data/'):
+                on_record(target)
             if k % 25 == 0 or k == len(files):
                 tmp = progress.with_suffix('.tmp')
                 tmp.write_text(json.dumps(dict(key=key,done=k,total=len(files),version=v)))
