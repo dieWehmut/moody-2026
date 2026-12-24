@@ -18,7 +18,7 @@ Large 续传时可指定 `--release Large --workers 20 --rescue 3 --hash-delay 1
 
 ## 下载完成后
 
-按用户已确认的范围执行。当前仅执行 Small 波形实验，Large 继续下载。独立下载进程不持有解压任务锁。
+以下为历史下载与处理操作说明。Small 和 Large 波形实验均已有汇总结果，最新结论见 [LARGE_WAVEFORMS.md](LARGE_WAVEFORMS.md)；这些命令用于在授权输入和环境齐备时复现，不代表需要重新启动下载。独立下载进程不持有解压任务锁。
 
 1. 在工程根目录工作。先检查 data 顶层的 ZIP、临时文件，以及 work 下的进度和日志。用 [System.IO.FileInfo]::new($file.FullName).Length 读取最新大小。官方 Small 包约 129818473924 字节，Large 约 774936324918 字节。文件名可能由浏览器自动编号。只有 .zip、中央目录可读、目录结构及 demographics.csv 与本机核验数据相符的文件才能处理。下载未完成时不要打开为正式压缩包。
 2. 查询 Win32_Process 中 process_archive.py、waveforms.py 的命令行，检查 work\*.complete.json、work\*.log 和数据目录里的 extract-*.json。如果已有进程运行，等待下一轮。两个包都到齐时优先处理 Small。每次只运行一个。工作盘剩余空间应能容纳未完成的解压和剩余下载量，并留 65 GB 余量。普通解压，保持两份原包。

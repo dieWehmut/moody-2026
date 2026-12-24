@@ -1,28 +1,22 @@
-# 12 月 25 日课堂汇报（10 分钟）
+# 2026-12-25 课程汇报｜Moody PhysioNet Challenge 2026
 
-主题：一晚睡眠能否提供未来认知障碍的额外风险信息？—— Moody PhysioNet 2026
+两人项目，单人主讲，整组10分钟；建议约9分05秒，以下是当前15页汇报顺序。
 
-两人组队；已结束挑战赛的赛后复现实验，不声称正式参赛提交或官方名次。
+| 页 | 内容 | 数据/代码依据 |
+|---:|---|---|
+| 1 | 主题：单晚 PSG 预测未来认知障碍风险 | 官方赛题 |
+| 2 | 输入、结局定义、随访价值 | 官方赛题 |
+| 3 | 年龄条件 AUROC：年龄差≤2岁的正负配对 | run_events.py, check_official_metric.py |
+| 4 | 自动睡眠分析、预训练、冠军集成、时序模型 | 相关研究与官方榜单 |
+| 5 | Small/Large 重叠排除、留一中心；5347人、409阳性 | LARGE_WAVEFORMS.md, waveform_scale.py |
+| 6 | 17结构、12事件、3血氧、5个N2脑电频带 | caisr_features.py, waveforms.py |
+| 7 | 1080人早期消融及18个选模候选 | summary.csv, improve_sleep_models.py |
+| 8 | 同一测试人群：事件模型 0.6060→0.6510 | events/waveform_scale_summary.csv |
+| 9 | 加脑电 0.6757，AP 0.3560；置信区间 | events/waveform_scale_summary.csv, events/waveform_scale_intervals.csv |
+| 10 | 官方冠亚军对照：不同测试人群，不能换算排名 | 官方榜单 |
+| 11 | 多中心：最大中心脑电增益近零 | events/waveform_scale_scores.csv |
+| 12 | 联合脑电和血氧后的配对反转、病例分差 | events/waveform_cases.csv, events/large_waveform_pairs.csv |
+| 13 | 结论、限制与外部验证 | LARGE_WAVEFORMS.md |
+| 14–15 | 文献与结束 | 汇报PPT |
 
-| 页 | 内容 | 时间 |
-|---|---|---:|
-| 1 | 医疗问题与赛题：单夜 PSG 预测日后认知障碍 | 1:00 |
-| 2 | 年龄条件 AUROC，为什么普通 AUROC 不足 | 1:15 |
-| 3 | 实验设计：1080 人/83 阳性；A、D、E；内层选模、外层评估 | 1:45 |
-| 4 | 五折与 LOSO 结果：4 组柱图，明确本地等权均值 | 2:00 |
-| 5 | 消融与局限：AP、最大中心、固定预测配对 bootstrap；与官方代表方法作定性比较 | 2:15 |
-| 6 | 结论：睡眠结构提供潜在增量信息，后续模型收益不稳定 | 0:45 |
-| | 留白与交接 | 1:00 |
-
-前 3 页由一人讲，后 3 页由一人讲。保留原组内分工，双方共同确认署名、内容和结果。
-
-**核心数据（来自 scores.csv / summary.csv / paired_bootstrap.csv）：**
-- 五折 A 0.5326、D 0.6063、E 0.5879、nested 0.6211。
-- 三中心等权 LOSO A 0.5722、D 0.6556、E 0.6601、nested 0.6633。
-- D 到 nested：五折 AP 0.2820→0.2605，LOSO AP 0.3063→0.2978；最大中心 842 人，主指标 0.6090→0.5922。
-- LOSO 主指标增量 +0.0077，固定预测配对 bootstrap 95% 区间 [-0.0584, +0.0861]，跨零。不是独立队列也不是官方测试。
-- 最终模型 C=0.01 逻辑回归，D 特征；0.6940 为开发选模分数，不能替代嵌套验证。
-
-参考：[官方赛题及结果](https://moody-challenge.physionet.org/2026/)、[官方评分实现](https://github.com/physionetchallenges/python-example-2026/blob/main/evaluate_model.py)、[Matcha 方法论文](https://kth.diva-portal.org/smash/get/diva2:2109157/FULLTEXT01.pdf)。代表方法的研究还涉及记录日期和估计随访资格，不应把不同协议的分数差异简单归因于更好的睡眠特征。不要将本地结果换算官方排名。
-
-课前核对：两人署名/分工，讲稿时长，四组聚合结果图，官方指标说明。病例级材料只有在符合数据使用规则且有明确授权时才考虑；本汇报使用汇总数字即可。
+区分初版1080人、Small波形1063人、主实验5347人。主实验是公开训练数据的本地留一中心评估，并非官方隐藏测试成绩。第11页是单加脑电，第12页是脑电与血氧共同加入后的排序分析。
